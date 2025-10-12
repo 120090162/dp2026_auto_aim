@@ -1,0 +1,40 @@
+# Hyperparameters for AdamW optimizer, based on medium-augmentation
+# Suitable for fine-tuning tasks.
+
+# 核心修改：学习率和动量
+lr0: 0.001 # [修改] Adam/AdamW 通常使用比 SGD 小一个数量级的学习率
+lrf: 0.1   # [保留] 学习率衰减策略可以保持不变
+momentum: 0.9 # [修改] 对应 AdamW 的 beta1，0.9 是标准默认值
+weight_decay: 0.0005 # [保留] AdamW 的权重衰减处理方式不同，但这个值仍是很好的起点
+
+# 预热参数 (通常无需修改)
+warmup_epochs: 3.0
+warmup_momentum: 0.8
+warmup_bias_lr: 0.1
+
+# 损失函数增益 (通常无需修改)
+box: 0.05
+cls: 0.3
+cls_pw: 1.0
+obj: 0.7
+obj_pw: 1.0
+
+# 训练策略参数 (通常无需修改)
+iou_t: 0.20
+anchor_t: 4.0
+fl_gamma: 0.0
+
+# 数据增强参数 (与优化器无关，无需修改)
+hsv_h: 0.015
+hsv_s: 0.7
+hsv_v: 0.4
+degrees: 0.0
+translate: 0.1
+scale: 0.9
+shear: 0.0
+perspective: 0.0
+flipud: 0.0
+fliplr: 0.5
+mosaic: 1.0
+mixup: 0.1
+copy_paste: 0.0

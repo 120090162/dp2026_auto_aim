@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>YOLO Annotation Viewer</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-100 font-sans">
+    <div class="container mx-auto p-4">
+        <h1 class="text-2xl font-bold mb-4">YOLO Annotation Viewer</h1>
+        <div class="mb-4">
+            <p class="text-gray-600 mb-2">请选择一个包含 'images' 和 'labels' 子文件夹的目录。'labels' 文件夹中应包含一个 'classes.txt' 文件。</p>
+            <button id="upload-btn" class="bg-blue-500 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded transition-colors duration-300">
+                选择文件夹
+            </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <!-- Image List Panel -->
+            <div class="bg-white rounded-lg shadow p-4 md:col-span-1 h-[75vh] overflow-y-auto">
+                <h2 class="text-xl font-semibold mb-2 sticky top-0 bg-white pb-2">图片列表</h2>
+                <div id="image-list">
+                    <p class="text-gray-500">请先选择文件夹...</p>
+                </div>
+            </div>
+
+            <!-- Canvas Viewer Panel -->
+            <div id="canvas-container" class="md:col-span-2 bg-white rounded-lg shadow p-4 flex justify-center items-center h-[75vh]">
+                <canvas id="canvas" class="max-w-full max-h-full"></canvas>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const uploadBtn = document.getElementById('upload-btn');
+        const imageListDiv = document.getElementById('image-list');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+
+        let imageFiles = {};
+        let labelFiles = {};
+        let classNames = [];
+
+        uploadBtn.addEventListener('click', async () => {
+            try {
+                const dirHandle = await window.showDirectoryPicker();
+                
+                // Reset state
+                imageFiles = {};
+                labelFiles = {};
+                classNames = [];
+                imageListDiv.innerHTML = '<p class="text-gray-500">正在加载文件...</p>';
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+
+                const imagesDir = await dirHandle.getDirectoryHandle('images');
+                const labelsDir = await dirHandle.getDirectoryHandle('labels');
+
+                // Read all image files
+                for await (const entry of imagesDir.values()) {
+                    if (entry.kind === 'file') {
+                        const file = await entry.getFile();
+                        imageFiles[file.name] = file;
+                    }
+                }
+
+                // Read all label files and classes.txt
+                for await (const entry of labelsDir.values()) {
+                    if (entry.kind === 'file') {
+                        const file = await entry.getFile();
+                        if (file.name === 'classes.txt') {
+                            const content = await file.text();
+                            // FIX: Use '\n' for newline character instead of '\\n'
+                            classNames = content.split('\n').filter(name => name.trim() !== '');
+                        } else {
+                            labelFiles[file.name] = file;
+                        }
+                    }
+                }
+                
+                if (Object.keys(imageFiles).length === 0) {
+                    imageListDiv.innerHTML = '<p class="text-red-500">在 "images" 文件夹中没有找到任何图片。</p>';
+                    return;
+                }
+
+                renderImageList();
+
+            } catch (err) {
+                console.error('Error accessing the folder:', err);
+                if (err.name !== 'AbortError') { // User didn't cancel the dialog
+                    alert('错误：无法访问文件夹。请确保您选择的文件夹内包含 "images" 和 "labels" 子文件夹，并且 "labels" 内有 "classes.txt" 文件。');
+                    imageListDiv.innerHTML = '<p class="text-red-500">文件夹加载失败。</p>';
+                } else {
+                     imageListDiv.innerHTML = '<p class="text-gray-500">请先选择文件夹...</p>';
+                }
+            }
+        });
+
+        function renderImageList() {
+            imageListDiv.innerHTML = ''; // Clear previous list
+            Object.keys(imageFiles).sort().forEach(imageName => {
+                const listItem = document.createElement('div');
+                listItem.textContent = imageName;
+                listItem.className = 'p-2 hover:bg-gray-200 cursor-pointer rounded break-words';
+                listItem.onclick = () => {
+                    // Highlight selected item
+                    document.querySelectorAll('#image-list div').forEach(el => el.classList.remove('bg-blue-200', 'font-semibold'));
+                    listItem.classList.add('bg-blue-200', 'font-semibold');
+                    displayImageAndBoxes(imageName);
+                };
+                imageListDiv.appendChild(listItem);
+            });
+        }
+
+        async function displayImageAndBoxes(imageName) {
+            const imageFile = imageFiles[imageName];
+            // Find corresponding label file, accounting for different image extensions (jpg, png, etc.)
+            const labelFileName = imageName.substring(0, imageName.lastIndexOf('.')) + '.txt';
+            const labelFile = labelFiles[labelFileName];
+
+            const reader = new FileReader();
+            reader.onload = (event) => {
+                const img = new Image();
+                img.onload = async () => {
+                    // Set canvas dimensions to match the image
+                    canvas.width = img.width;
+                    canvas.height = img.height;
+
+                    // Clear previous drawings
+                    ctx.clearRect(0, 0, canvas.width, canvas.height);
+                    
+                    // Draw the new image
+                    ctx.drawImage(img, 0, 0);
+
+                    // If a corresponding label file exists, draw the boxes
+                    if (labelFile) {
+                        const labelContent = await labelFile.text();
+                        // FIX: Use '\n' for newline character instead of '\\n'
+                        const lines = labelContent.split('\n').filter(line => line.trim() !== '');
+
+                        lines.forEach(line => {
+                            const parts = line.split(' ').map(parseFloat);
+                            if (parts.length < 5 || parts.some(isNaN)) {
+                                console.warn(`Skipping invalid line in ${labelFileName}: "${line}"`);
+                                return;
+                            }
+                            
+                            const [classId, x_center, y_center, width, height] = parts;
+
+                            // Convert YOLO format (center x, center y, width, height) to canvas format (top-left x, top-left y, width, height)
+                            const boxWidth = width * img.width;
+                            const boxHeight = height * img.height;
+                            const x = (x_center * img.width) - (boxWidth / 2);
+                            const y = (y_center * img.height) - (boxHeight / 2);
+
+                            const className = classNames[parseInt(classId)] || `Class ${parseInt(classId)}`;
+
+                            // Draw the bounding box
+                            ctx.strokeStyle = 'red';
+                            ctx.lineWidth = 2;
+                            ctx.strokeRect(x, y, boxWidth, boxHeight);
+
+                            // Draw the label
+                            ctx.fillStyle = 'white';
+                            ctx.font = '16px Arial';
+                            const text = `${className}`;
+                            const textMetrics = ctx.measureText(text);
+                            ctx.fillRect(x, y > 20 ? y - 20 : y, textMetrics.width + 4, 20);
+                            ctx.fillStyle = 'red';
+                            ctx.fillText(text, x + 2, y > 20 ? y - 5 : y + 15);
+                        });
+                    }
+                };
+                img.src = event.target.result;
+            };
+            reader.readAsDataURL(imageFile);
+        }
+    </script>
+</body>
+</html>
